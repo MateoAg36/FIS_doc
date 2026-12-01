@@ -206,3 +206,14 @@ SELECT
     0
 FROM non_member_rows
 ORDER BY activity_id, position;
+
+INSERT INTO recibo (inscripcion_id, importe_centimos, estado)
+SELECT
+    id,
+    CASE es_socio WHEN 1 THEN 1500 ELSE 2000 END,
+    CASE id % 4
+        WHEN 0 THEN 'devuelto'
+        WHEN 1 THEN 'pendiente'
+        ELSE 'cobrado'
+    END
+FROM inscripcion;

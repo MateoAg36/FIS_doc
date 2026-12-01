@@ -162,3 +162,13 @@ CREATE TABLE IF NOT EXISTS inscripcion (
         CHECK (es_socio IN (0, 1)),
     FOREIGN KEY (activity_id) REFERENCES activity (id)
 );
+
+CREATE TABLE IF NOT EXISTS recibo (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inscripcion_id INTEGER NOT NULL UNIQUE,
+    importe_centimos INTEGER NOT NULL CHECK (importe_centimos >= 0),
+    estado TEXT NOT NULL DEFAULT 'pendiente'
+        CHECK (estado IN ('cobrado', 'devuelto', 'pendiente')),
+    fecha_emision TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (inscripcion_id) REFERENCES inscripcion (id) ON DELETE CASCADE
+);

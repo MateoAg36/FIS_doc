@@ -1,4 +1,5 @@
 import sqlite3
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from src.config import DATABASE
@@ -49,22 +50,55 @@ def iniciar_inscripcion(db_path: str | Path = DATABASE) -> None:
             print("El identificador de actividad debe ser numérico.")
             return
 
+        importe_centimos = _prompt_receipt_amount()
+        if importe_centimos is None:
+            return
         if group == "s":
-            receipt = inscribir_socio(dni, activity_id, db_path)
+            receipt = inscribir_socio(
+                dni, activity_id, db_path, importe_centimos=importe_centimos
+            )
         else:
             receipt = inscribir_no_socio(
-                dni, name, surname, activity_id, db_path
+                dni,
+                name,
+                surname,
+                activity_id,
+                db_path,
+                importe_centimos=importe_centimos,
             )
         print("\n--- JUSTIFICANTE DE INSCRIPCIÓN ---")
         print(f"Persona: {receipt['nombre']}")
         print(f"Actividad: {receipt['actividad']} ({receipt['nivel']})")
         print(f"Horario: {receipt['periodicidad']}")
         print(f"ESTADO: {receipt['estado'].upper()}")
+        print(f"Importe: {_format_amount(importe_centimos)}")
+        print("Estado del recibo: PENDIENTE")
         print("-----------------------------------")
     except ValueError as error:
         print(f"\nERROR: {error}")
     except sqlite3.Error as error:
         print(f"\nError al acceder a la base de datos: {error}")
+
+
+def _prompt_receipt_amount() -> int | None:
+    while True:
+        value = input("Importe del recibo en euros: ").strip().replace(",", ".")
+        try:
+            amount = Decimal(value)
+            if (
+                not amount.is_finite()
+                or amount < 0
+                or amount != amount.quantize(Decimal("0.01"))
+            ):
+                raise ValueError
+            return int(amount * 100)
+        except (InvalidOperation, ValueError):
+            print("Introduce un importe no negativo con un máximo de dos decimales.")
+
+
+def _format_amount(amount_centimos: int) -> str:
+    euros, centimos = divmod(amount_centimos, 100)
+    return f"{euros},{centimos:02d} €"
 
 
 def iniciar_cancelacion(db_path: str | Path = DATABASE) -> None:
