@@ -109,5 +109,7 @@ El DNI no puede estar registrado simultáneamente en ambos perfiles. Los no soci
 también pueden inscribirse sin completar previamente el alta de perfil; en ese caso
 se recogen sus datos en el momento de la inscripción.
 
-El pago es una funcionalidad pendiente: el proyecto todavía no define si será
-mensual o único, ni importe, método de pago o estados de devolución.
+Al inscribir a una persona se solicita el importe y se crea un recibo pendiente.
+El sistema permite consultar recibos y generar una remesa mensual en formato
+CSV para revisión; el procesamiento bancario y la actualización automática de
+los estados de cobro o devolución no están implementados.

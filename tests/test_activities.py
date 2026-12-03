@@ -28,6 +28,7 @@ from main import (
 )
 from src.control_plazas import control_plazas, get_activity_seat_report
 from src.fechas_inscripcion import abrir_plazo_inscripcion
+from src.actividades.actividades_vista import iniciar_inscripcion
 from src.util.database import DataBase
 from src.config import CONSTRAINTS
 from src.actividades.actividades_modelo import (
@@ -400,16 +401,70 @@ class ActivityFunctionsTests(unittest.TestCase):
         )
 
         receipt = inscribir_socio(
-            "12345678A", activity["id"], self.database.dbname
+            "12345678A",
+            activity["id"],
+            self.database.dbname,
+            importe_centimos=1250,
         )
 
         self.assertEqual(receipt["estado"], "confirmado")
+        self.assertEqual(
+            self.database.executeQuery(
+                """
+                SELECT recibo.importe_centimos, recibo.estado
+                FROM recibo
+                JOIN inscripcion ON inscripcion.id = recibo.inscripcion_id
+                WHERE inscripcion.dni = ?
+                """,
+                "12345678A",
+            )[0],
+            {"importe_centimos": 1250, "estado": "pendiente"},
+        )
         self.assertEqual(
             get_actividades_disponibles(self.database.dbname)[0]["plazas_libres"],
             1,
         )
         self.assertEqual(
             get_activity(self.database, activity["id"])["occupied_places"], 1
+        )
+
+    def test_enrollment_view_creates_pending_receipt_with_entered_amount(self):
+        activity = add_activity(
+            self.database, "Pilates", "Medio", ["Lunes"], "10:00", "11:00", 2
+        )
+        self._open_member_registration_period(activity["id"])
+        self.database.executeUpdateQuery(
+            """
+            INSERT INTO Socios (
+                dni, nombre, apellidos, numero_socio, direccion, genero
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            "12345678A",
+            "Ana",
+            "García",
+            "S001",
+            "Calle Mayor 1",
+            "f",
+        )
+
+        with patch(
+            "builtins.input",
+            side_effect=["s", "12345678A", str(activity["id"]), "12,50"],
+        ):
+            with patch("builtins.print"):
+                iniciar_inscripcion(self.database.dbname)
+
+        receipt = self.database.executeQuery(
+            """
+            SELECT recibo.importe_centimos, recibo.estado
+            FROM recibo
+            JOIN inscripcion ON inscripcion.id = recibo.inscripcion_id
+            WHERE inscripcion.dni = ?
+            """,
+            "12345678A",
+        )[0]
+        self.assertEqual(
+            receipt, {"importe_centimos": 1250, "estado": "pendiente"}
         )
 
     def test_member_enrollment_requires_a_configured_registration_period(self):
@@ -431,7 +486,12 @@ class ActivityFunctionsTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(ValueError, "No hay un plazo"):
-            inscribir_socio("12345678A", activity["id"], self.database.dbname)
+            inscribir_socio(
+                "12345678A",
+                activity["id"],
+                self.database.dbname,
+                importe_centimos=0,
+            )
 
         self.assertEqual(
             self.database.executeQuery(
@@ -483,6 +543,7 @@ class ActivityFunctionsTests(unittest.TestCase):
             activity["id"],
             self.database.dbname,
             today=date(2027, 5, 7),
+            importe_centimos=0,
         )
 
         self.assertEqual(receipt["estado"], "confirmado")
@@ -709,7 +770,10 @@ class ActivityFunctionsTests(unittest.TestCase):
         )
 
         receipt = inscribir_socio(
-            "12345678A", activity["id"], self.database.dbname
+            "12345678A",
+            activity["id"],
+            self.database.dbname,
+            importe_centimos=0,
         )
 
         self.assertEqual(receipt["estado"], "lista de espera")
@@ -735,10 +799,20 @@ class ActivityFunctionsTests(unittest.TestCase):
             "Calle Mayor 1",
             "f",
         )
-        inscribir_socio("12345678A", activity["id"], self.database.dbname)
+        inscribir_socio(
+            "12345678A",
+            activity["id"],
+            self.database.dbname,
+            importe_centimos=0,
+        )
 
         with self.assertRaisesRegex(ValueError, "ya está inscrito"):
-            inscribir_socio("12345678A", activity["id"], self.database.dbname)
+            inscribir_socio(
+                "12345678A",
+                activity["id"],
+                self.database.dbname,
+                importe_centimos=0,
+            )
 
     def test_activity_can_be_created_before_installation_is_assigned(self):
         created = add_activity(
@@ -1607,7 +1681,10 @@ class ActivityFunctionsTests(unittest.TestCase):
         )
 
         receipt = inscribir_socio(
-            "12345678A", activity["id"], self.database.dbname
+            "12345678A",
+            activity["id"],
+            self.database.dbname,
+            importe_centimos=0,
         )
 
         self.assertEqual(receipt["estado"], "lista de espera")

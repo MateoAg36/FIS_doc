@@ -23,6 +23,7 @@ from src.control_plazas import control_plazas
 from src.config import CONSTRAINTS, DATA, DATABASE, SCHEMA
 from src.actividades.actividades_vista import iniciar_cancelacion, iniciar_inscripcion
 from src.asistencia import iniciar_registro_asistencia
+from src.recibos import consultar_recibos
 from src.informe_demanda import iniciar_informe_demanda
 from src.fechas_inscripcion import (
     configurar_inscripciones,
@@ -96,8 +97,9 @@ def run_menu(database: DataBase) -> None:
         print("8. Registrar nuevo usuario (no socio)")
         print("9. Registrar nuevo socio")
         print("10. Registrar asistencia")
-        print("11. Generar remesa mensual")
-        print("12. Comparar demanda de actividades")
+        print("11. Consultar recibos")
+        print("12. Generar remesa mensual")
+        print("13. Comparar demanda de actividades")
 
         print("0. Salir")
         option = input("Selecciona una opción: ").strip()
@@ -188,6 +190,12 @@ def run_menu(database: DataBase) -> None:
                 print(f"Error al acceder a la base de datos: {error}")
             continue
         if option == "11":
+            try:
+                consultar_recibos(database)
+            except UnexpectedException as error:
+                print(f"Error al acceder a la base de datos: {error}")
+            continue
+        if option == "12":
             month = input("Mes de la remesa (AAAA-MM): ").strip()
             try:
                 output_path = generar_remesa(database.dbname, month)
@@ -197,7 +205,7 @@ def run_menu(database: DataBase) -> None:
             except (sqlite3.Error, OSError) as error:
                 print(f"Error al generar la remesa: {error}")
             continue
-        if option == "12":
+        if option == "13":
             try:
                 iniciar_informe_demanda(database)
             except ValueError as error:
@@ -207,7 +215,8 @@ def run_menu(database: DataBase) -> None:
             continue
 
         print(
-            "Opción no válida. Elige 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 o 0."
+            "Opción no válida. Elige 1, 2, 3, 4, 5, 6, 7, 8, 9, "
+            "10, 11, 12, 13 o 0."
         )
 
 

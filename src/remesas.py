@@ -4,19 +4,6 @@ from datetime import date, datetime
 from pathlib import Path
 
 
-_RECEIPTS_SCHEMA = """
-CREATE TABLE IF NOT EXISTS recibo (
-    nrecibo INTEGER PRIMARY KEY AUTOINCREMENT,
-    inscripcion_id INTEGER NOT NULL UNIQUE,
-    mes TEXT NOT NULL,
-    fecha_emision TEXT NOT NULL,
-    importe REAL NOT NULL DEFAULT 0 CHECK (importe >= 0),
-    estado TEXT NOT NULL CHECK (estado = 'emitido'),
-    FOREIGN KEY (inscripcion_id) REFERENCES inscripcion (id)
-);
-"""
-
-
 def _validate_month(month: str) -> tuple[str, str]:
     try:
         parsed_month = datetime.strptime(month, "%Y-%m")
@@ -43,8 +30,6 @@ def generar_remesa(
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     try:
-        connection.execute(_RECEIPTS_SCHEMA)
-        connection.commit()
         connection.execute("BEGIN IMMEDIATE")
 
         registrations = connection.execute(
@@ -72,30 +57,32 @@ def generar_remesa(
             connection.execute(
                 """
                 INSERT INTO recibo (
-                    inscripcion_id, mes, fecha_emision, importe, estado
-                ) VALUES (?, ?, ?, 0, 'emitido')
+                    inscripcion_id, importe_centimos, estado, fecha_emision
+                ) VALUES (?, 0, 'pendiente', ?)
                 """,
-                (registration["id"], month, issuance_date),
+                (registration["id"], issuance_date),
             )
 
         receipts = connection.execute(
             """
             SELECT
-                recibo.nrecibo,
+                recibo.id,
                 recibo.fecha_emision,
                 inscripcion.nombre,
                 inscripcion.apellidos,
                 inscripcion.dni,
                 activity.category AS actividad,
                 activity.level AS nivel,
-                recibo.importe
+                recibo.importe_centimos
             FROM recibo
             JOIN inscripcion ON inscripcion.id = recibo.inscripcion_id
             JOIN activity ON activity.id = inscripcion.activity_id
-            WHERE recibo.mes = ?
-            ORDER BY recibo.nrecibo
+            WHERE inscripcion.estado = 'confirmado'
+              AND activity.start_date >= ?
+              AND activity.start_date < ?
+            ORDER BY recibo.id
             """,
-            (month,),
+            (month_start, next_month_start),
         ).fetchall()
         connection.commit()
     except (sqlite3.Error, ValueError):
@@ -120,15 +107,16 @@ def generar_remesa(
             )
         )
         for receipt in receipts:
+            euros, centimos = divmod(int(receipt["importe_centimos"]), 100)
             writer.writerow(
                 (
-                    receipt["nrecibo"],
+                    receipt["id"],
                     receipt["fecha_emision"],
                     f"{receipt['nombre']} {receipt['apellidos']}",
                     receipt["dni"],
                     receipt["actividad"],
                     receipt["nivel"],
-                    f"{receipt['importe']:.2f}",
+                    f"{euros}.{centimos:02d}",
                 )
             )
     return output_path

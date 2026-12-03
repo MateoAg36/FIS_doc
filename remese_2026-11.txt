@@ -1,1 +1,0 @@
-NRecibo;Fecha emisión del recibo;Nombre y apellidos;DNI;Actividad;Nivel;Importe
