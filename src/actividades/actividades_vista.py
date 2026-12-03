@@ -73,6 +73,10 @@ def iniciar_inscripcion(db_path: str | Path = DATABASE) -> None:
         print(f"ESTADO: {receipt['estado'].upper()}")
         print(f"Importe: {_format_amount(importe_centimos)}")
         print("Estado del recibo: PENDIENTE")
+        if receipt.get("posicion_lista_espera") is not None:
+            print(
+                f"Posición en lista de espera: {receipt['posicion_lista_espera']}"
+            )
         print("-----------------------------------")
     except ValueError as error:
         print(f"\nERROR: {error}")

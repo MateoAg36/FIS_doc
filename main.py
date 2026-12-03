@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import date
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from src.config import CONSTRAINTS, DATA, DATABASE, SCHEMA
 from src.actividades.actividades_vista import iniciar_cancelacion, iniciar_inscripcion
 from src.asistencia import iniciar_registro_asistencia
 from src.recibos import consultar_recibos
+from src.informe_demanda import iniciar_informe_demanda
 from src.fechas_inscripcion import (
     configurar_inscripciones,
     migrate_registration_dates,
@@ -31,11 +33,13 @@ from src.util.database import DataBase
 from src.util.unexpectedException import UnexpectedException
 
 
+from src.remesas import generar_remesa
 from src.usuarios.registro_usuarios_vista import (
     iniciar_registro_no_socio,
     iniciar_registro_socio,
 )
 from src.usuarios.registrar_usuarios import migrar_genero
+
 
 def main() -> None:
     database_exists = Path(DATABASE).is_file()
@@ -94,6 +98,8 @@ def run_menu(database: DataBase) -> None:
         print("9. Registrar nuevo socio")
         print("10. Registrar asistencia")
         print("11. Consultar recibos")
+        print("12. Generar remesa mensual")
+        print("13. Comparar demanda de actividades")
 
         print("0. Salir")
         option = input("Selecciona una opción: ").strip()
@@ -189,9 +195,28 @@ def run_menu(database: DataBase) -> None:
             except UnexpectedException as error:
                 print(f"Error al acceder a la base de datos: {error}")
             continue
+        if option == "12":
+            month = input("Mes de la remesa (AAAA-MM): ").strip()
+            try:
+                output_path = generar_remesa(database.dbname, month)
+                print(f"Remesa generada correctamente: {output_path}")
+            except ValueError as error:
+                print(f"Datos no válidos: {error}")
+            except (sqlite3.Error, OSError) as error:
+                print(f"Error al generar la remesa: {error}")
+            continue
+        if option == "13":
+            try:
+                iniciar_informe_demanda(database)
+            except ValueError as error:
+                print(f"No se pudo generar el informe: {error}")
+            except UnexpectedException as error:
+                print(f"Error al acceder a la base de datos: {error}")
+            continue
 
         print(
-            "Opción no válida. Elige 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 o 0."
+            "Opción no válida. Elige 1, 2, 3, 4, 5, 6, 7, 8, 9, "
+            "10, 11, 12, 13 o 0."
         )
 
 
