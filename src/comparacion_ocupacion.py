@@ -1,5 +1,5 @@
 from datetime import date, timedelta
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from src.util.database import DataBase
 from src.util.pretty_tables import print_table
@@ -22,9 +22,10 @@ class SessionComparison(TypedDict):
     session_date: str
     weekday: str
     schedule: str
-    planned_count: int
+    planned_count: int | None
     capacity: int
-    planned_capacity_percentage: float
+    planned_capacity_percentage: float | None
+    planned_count_source: Literal["snapshot", "current", "unknown"]
     actual_count: int | None
     actual_capacity_percentage: float | None
     attendance_percentage: float | None
@@ -37,10 +38,17 @@ class AttendanceHistoryPoint(TypedDict):
     actual_count: int
 
 
+class ActivityAttendanceSummary(TypedDict):
+    activity: str
+    planned_count: int
+    actual_count: int
+
+
 def get_weekly_occupancy_comparison(
     database: DataBase,
     installation_id: int,
     week_start: date,
+    today: date | None = None,
 ) -> list[SessionComparison]:
     if type(installation_id) is not int or installation_id <= 0:
         raise ValueError("El identificador del espacio debe ser un entero positivo.")
@@ -55,6 +63,7 @@ def get_weekly_occupancy_comparison(
         raise ValueError("No existe el espacio seleccionado.")
 
     week_end = week_start + timedelta(days=6)
+    current_date = today or date.today()
     activities = database.executeQuery(
         """
         SELECT
@@ -65,13 +74,24 @@ def get_weekly_occupancy_comparison(
             activity.start_time,
             activity.end_time,
             activity.available_places,
+            activity.installation_id,
             activity_day.weekday
         FROM activity
         JOIN activity_day ON activity_day.activity_id = activity.id
         WHERE activity.installation_id = ?
+           OR EXISTS (
+               SELECT 1
+               FROM attendance_session AS historical_session
+               WHERE historical_session.activity_id = activity.id
+                 AND historical_session.installation_id = ?
+                 AND historical_session.session_date BETWEEN ? AND ?
+           )
         ORDER BY activity.id
         """,
         installation_id,
+        installation_id,
+        week_start.isoformat(),
+        week_end.isoformat(),
     )
     confirmed_counts = {
         int(row["activity_id"]): int(row["planned_count"])
@@ -85,6 +105,18 @@ def get_weekly_occupancy_comparison(
             GROUP BY inscripcion.activity_id
             """,
             installation_id,
+        )
+    }
+    recorded_session_keys = {
+        (int(row["activity_id"]), str(row["session_date"]))
+        for row in database.executeQuery(
+            """
+            SELECT activity_id, session_date
+            FROM attendance_session
+            WHERE session_date BETWEEN ? AND ?
+            """,
+            week_start.isoformat(),
+            week_end.isoformat(),
         )
     }
     recorded_sessions = {
@@ -107,7 +139,7 @@ def get_weekly_occupancy_comparison(
             LEFT JOIN attendance_record
                 ON attendance_record.activity_id = attendance_session.activity_id
                 AND attendance_record.session_date = attendance_session.session_date
-            WHERE activity.installation_id = ?
+            WHERE attendance_session.installation_id = ?
               AND attendance_session.session_date BETWEEN ? AND ?
             GROUP BY
                 attendance_session.activity_id,
@@ -137,16 +169,32 @@ def get_weekly_occupancy_comparison(
 
             activity_id = int(activity["id"])
             capacity = int(activity["available_places"])
-            recorded = recorded_sessions.get((activity_id, session_date.isoformat()))
-            planned_count = (
-                recorded["planned_count"]
-                if recorded is not None
-                else confirmed_counts.get(activity_id, 0)
-            )
+            session_key = (activity_id, session_date.isoformat())
+            recorded = recorded_sessions.get(session_key)
+            if recorded is None and (
+                activity["installation_id"] != installation_id
+                or session_key in recorded_session_keys
+            ):
+                continue
+            if recorded is not None:
+                planned_count = recorded["planned_count"]
+                planned_count_source: Literal[
+                    "snapshot", "current", "unknown"
+                ] = "snapshot"
+            elif session_date < current_date:
+                planned_count = None
+                planned_count_source = "unknown"
+            else:
+                planned_count = confirmed_counts.get(activity_id, 0)
+                planned_count_source = "current"
             actual_count = (
                 recorded["actual_count"] if recorded is not None else None
             )
-            planned_percentage = round(planned_count / capacity * 100, 1)
+            planned_percentage = (
+                round(planned_count / capacity * 100, 1)
+                if planned_count is not None
+                else None
+            )
             actual_percentage = (
                 round(actual_count / capacity * 100, 1)
                 if actual_count is not None
@@ -154,7 +202,11 @@ def get_weekly_occupancy_comparison(
             )
             attendance_percentage = (
                 round(actual_count / planned_count * 100, 1)
-                if actual_count is not None and planned_count > 0
+                if (
+                    actual_count is not None
+                    and planned_count is not None
+                    and planned_count > 0
+                )
                 else None
             )
             result.append(
@@ -167,6 +219,7 @@ def get_weekly_occupancy_comparison(
                         f"{activity['start_time']}-{activity['end_time']}"
                     ),
                     "planned_count": planned_count,
+                    "planned_count_source": planned_count_source,
                     "capacity": capacity,
                     "planned_capacity_percentage": planned_percentage,
                     "actual_count": actual_count,
@@ -174,7 +227,7 @@ def get_weekly_occupancy_comparison(
                     "attendance_percentage": attendance_percentage,
                     "difference": (
                         actual_count - planned_count
-                        if actual_count is not None
+                        if actual_count is not None and planned_count is not None
                         else None
                     ),
                 }
@@ -262,21 +315,49 @@ def iniciar_consulta_ocupacion_real(database: DataBase) -> None:
         print("No hay espacios disponibles para consultar.")
         return
 
-    print_table(
-        "ESPACIOS DISPONIBLES",
-        ["ID", "Espacio"],
-        [[installation["id"], installation["name"]] for installation in installations],
-    )
-    installation_ids = {int(installation["id"]) for installation in installations}
     while True:
-        try:
-            installation_id = int(input("Selecciona el ID del espacio: ").strip())
-        except ValueError:
-            print("El ID del espacio debe ser numérico.")
+        search_text = input(
+            "Introduce el nombre o parte del nombre del espacio (Q para salir): "
+        ).strip()
+        if search_text.lower() == "q":
+            return
+        if not search_text:
+            print("Introduce el nombre o parte del nombre del espacio.")
             continue
-        if installation_id in installation_ids:
+        matching_installations = [
+            installation
+            for installation in installations
+            if search_text.casefold() in str(installation["name"]).casefold()
+        ]
+        if matching_installations:
             break
-        print("No existe un espacio con ese ID.")
+        print("No se encontró ningún espacio con ese texto.")
+
+    if len(matching_installations) == 1:
+        installation_id = int(matching_installations[0]["id"])
+    else:
+        print_table(
+            "ESPACIOS COINCIDENTES",
+            ["ID", "Espacio"],
+            [
+                [installation["id"], installation["name"]]
+                for installation in matching_installations
+            ],
+        )
+        installation_ids = {
+            int(installation["id"]) for installation in matching_installations
+        }
+        while True:
+            try:
+                installation_id = int(
+                    input("Selecciona el ID del espacio: ").strip()
+                )
+            except ValueError:
+                print("El ID del espacio debe ser numérico.")
+                continue
+            if installation_id in installation_ids:
+                break
+            print("No existe un espacio con ese ID en los resultados.")
 
     week_start = _select_week_start(date.today())
     if week_start is None:
@@ -291,6 +372,7 @@ def iniciar_consulta_ocupacion_real(database: DataBase) -> None:
     if not comparisons:
         return
 
+    print_weekly_attendance_summary(comparisons)
     activities = {
         comparison["activity_id"]: comparison["activity"]
         for comparison in comparisons
@@ -324,6 +406,111 @@ def iniciar_consulta_ocupacion_real(database: DataBase) -> None:
     )
 
 
+def print_weekly_attendance_summary(
+    comparisons: list[SessionComparison],
+) -> None:
+    recorded = [
+        comparison
+        for comparison in comparisons
+        if (
+            comparison["actual_count"] is not None
+            and comparison["planned_count"] is not None
+        )
+    ]
+    if not recorded:
+        print_table(
+            "RESUMEN DE ASISTENCIA",
+            ["Estado"],
+            [["No hay asistencias registradas para esta semana."]],
+        )
+        return
+
+    planned_count = sum(
+        comparison["planned_count"] or 0 for comparison in recorded
+    )
+    actual_count = sum(
+        comparison["actual_count"] or 0 for comparison in recorded
+    )
+    attendance_percentage = (
+        f"{actual_count / planned_count * 100:.1f}%"
+        if planned_count
+        else "N/D"
+    )
+    print_table(
+        "RESUMEN DE EFICIENCIA (SESIONES REGISTRADAS)",
+        [
+            "Sesiones",
+            "Ocupación planificada",
+            "Asistencia real",
+            "Real / planificada",
+            "Diferencia",
+        ],
+        [[
+            len(recorded),
+            planned_count,
+            actual_count,
+            attendance_percentage,
+            f"{actual_count - planned_count:+d}",
+        ]],
+    )
+
+    activity_totals: dict[int, ActivityAttendanceSummary] = {}
+    weekday_totals: dict[str, int] = {}
+    for comparison in recorded:
+        activity_id = comparison["activity_id"]
+        activity_summary = activity_totals.setdefault(
+            activity_id,
+            {
+                "activity": comparison["activity"],
+                "planned_count": 0,
+                "actual_count": 0,
+            },
+        )
+        activity_summary["planned_count"] += comparison["planned_count"] or 0
+        activity_summary["actual_count"] += comparison["actual_count"] or 0
+        weekday = comparison["weekday"]
+        weekday_totals[weekday] = (
+            weekday_totals.get(weekday, 0) + (comparison["actual_count"] or 0)
+        )
+
+    max_activity_attendance = max(
+        int(summary["actual_count"]) for summary in activity_totals.values()
+    )
+    print_table(
+        "ASISTENCIA POR ACTIVIDAD",
+        ["Actividad", "Planificada", "Asistencia real", "Mayor asistencia"],
+        [
+            [
+                f"{summary['activity']} (ID {activity_id})",
+                summary["planned_count"],
+                summary["actual_count"],
+                "Sí" if summary["actual_count"] == max_activity_attendance else "",
+            ]
+            for activity_id, summary in sorted(
+                activity_totals.items(),
+                key=lambda item: (-int(item[1]["actual_count"]), item[0]),
+            )
+        ],
+    )
+
+    max_weekday_attendance = max(weekday_totals.values())
+    print_table(
+        "ASISTENCIA POR DÍA DE LA SEMANA",
+        ["Día", "Asistencia real", "Día(s) con más asistencia"],
+        [
+            [
+                weekday,
+                count,
+                "Sí" if count == max_weekday_attendance else "",
+            ]
+            for weekday, count in sorted(
+                weekday_totals.items(),
+                key=lambda item: (-item[1], WEEKDAYS.index(item[0])),
+            )
+        ],
+    )
+
+
 def print_weekly_occupancy_comparison(
     comparisons: list[SessionComparison],
     week_start: date,
@@ -342,7 +529,7 @@ def print_weekly_occupancy_comparison(
             "Día",
             "Actividad",
             "Horario",
-            "Planificada",
+            "Planificación",
             "Real",
             "Real / planificada",
             "Diferencia",
@@ -354,8 +541,16 @@ def print_weekly_occupancy_comparison(
                 f"{comparison['activity']} (ID {comparison['activity_id']})",
                 comparison["schedule"],
                 (
-                    f"{comparison['planned_count']}/{comparison['capacity']} "
-                    f"({comparison['planned_capacity_percentage']:.1f}%)"
+                    "Sin registro"
+                    if (
+                        comparison["planned_count"] is None
+                        or comparison["planned_capacity_percentage"] is None
+                    )
+                    else (
+                        f"{'Confirmados actuales' if comparison['planned_count_source'] == 'current' else 'Guardada'}: "
+                        f"{comparison['planned_count']}/{comparison['capacity']} "
+                        f"({comparison['planned_capacity_percentage']:.1f}%)"
+                    )
                 ),
                 (
                     "Pendiente"

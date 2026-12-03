@@ -1,6 +1,7 @@
 import calendar
-from datetime import date, time
+from datetime import date, time, timedelta
 from enum import Enum
+from math import ceil
 from typing import Iterable, TypedDict
 
 from src.util.database import DataBase
@@ -37,6 +38,14 @@ WEEKDAYS = tuple(Weekday)
 class Installation(TypedDict):
     id: int
     name: str
+
+
+class HistoricalCapacityEstimate(TypedDict):
+    recommended_places: int
+    average_attendance: float
+    installation_id: int
+    reference_installation: str
+    installation_attendance_rate: float
 
 
 class RegistrationsAlreadyOpenError(RuntimeError):
@@ -103,6 +112,142 @@ def add_activity(
     if activity is None:
         raise RuntimeError("La actividad se guardó, pero no se pudo recuperar.")
     return activity
+
+
+def estimate_historical_activity_capacity(
+    database: DataBase,
+    category: ActivityCategory | str,
+    level: ActivityLevel | str,
+    today: date | None = None,
+    installation_ids: set[int] | None = None,
+) -> HistoricalCapacityEstimate | None:
+    parsed_category = _parse_enum(ActivityCategory, category, "categoría")
+    parsed_level = _parse_enum(ActivityLevel, level, "nivel")
+    current_date = today or date.today()
+    history_start = (current_date - timedelta(days=365)).isoformat()
+    history_end = current_date.isoformat()
+
+    activity_history = database.executeQuery(
+        """
+        WITH session_attendance AS (
+            SELECT
+                attendance_session.activity_id,
+                attendance_session.session_date,
+                COUNT(
+                    CASE WHEN attendance_record.attended = 1 THEN 1 END
+                ) AS actual_count
+            FROM attendance_session
+            LEFT JOIN attendance_record
+                ON attendance_record.activity_id = attendance_session.activity_id
+                AND attendance_record.session_date = attendance_session.session_date
+            WHERE attendance_session.session_date BETWEEN ? AND ?
+            GROUP BY
+                attendance_session.activity_id,
+                attendance_session.session_date
+        )
+        SELECT AVG(session_attendance.actual_count) AS average_attendance
+        FROM session_attendance
+        JOIN activity
+            ON activity.id = session_attendance.activity_id
+        WHERE activity.category = ? AND activity.level = ?
+        """,
+        history_start,
+        history_end,
+        parsed_category.value,
+        parsed_level.value,
+    )
+    average_attendance = float(activity_history[0]["average_attendance"] or 0)
+    if average_attendance <= 0:
+        return None
+
+    installation_history = database.executeQuery(
+        """
+        WITH session_occupancy AS (
+            SELECT
+                attendance_session.installation_id,
+                activity.available_places,
+                COUNT(
+                    CASE WHEN attendance_record.attended = 1 THEN 1 END
+                ) AS actual_count
+            FROM attendance_session
+            JOIN activity
+                ON activity.id = attendance_session.activity_id
+            LEFT JOIN attendance_record
+                ON attendance_record.activity_id = attendance_session.activity_id
+                AND attendance_record.session_date = attendance_session.session_date
+            WHERE attendance_session.session_date BETWEEN ? AND ?
+              AND attendance_session.installation_id IS NOT NULL
+            GROUP BY
+                attendance_session.activity_id,
+                attendance_session.session_date,
+                attendance_session.installation_id,
+                activity.available_places
+        )
+        SELECT
+            installation.id,
+            installation.name,
+            AVG(session_occupancy.available_places) AS average_places,
+            SUM(session_occupancy.actual_count) * 1.0
+                / SUM(session_occupancy.available_places) AS attendance_rate
+        FROM session_occupancy
+        JOIN installation
+            ON installation.id = session_occupancy.installation_id
+        JOIN category_installation
+            ON category_installation.installation_id = installation.id
+        WHERE category_installation.category = ?
+        GROUP BY installation.id, installation.name
+        HAVING SUM(session_occupancy.actual_count) > 0
+        ORDER BY installation.name
+        """,
+        history_start,
+        history_end,
+        parsed_category.value,
+    )
+
+    candidates: list[tuple[float, int, str, int, float]] = []
+    for installation in installation_history:
+        installation_id = int(installation["id"])
+        if (
+            installation_ids is not None
+            and installation_id not in installation_ids
+        ):
+            continue
+        attendance_rate = float(installation["attendance_rate"])
+        if attendance_rate <= 0:
+            continue
+        recommended_places = max(
+            1,
+            ceil(average_attendance / attendance_rate),
+        )
+        capacity_difference = abs(
+            float(installation["average_places"]) - recommended_places
+        )
+        candidates.append(
+            (
+                capacity_difference,
+                installation_id,
+                str(installation["name"]),
+                recommended_places,
+                attendance_rate,
+            )
+        )
+    if not candidates:
+        return None
+
+    (
+        _,
+        installation_id,
+        reference_installation,
+        recommended_places,
+        attendance_rate,
+    ) = min(candidates)
+    return {
+        "recommended_places": recommended_places,
+        "average_attendance": round(average_attendance, 1),
+        "installation_id": installation_id,
+        "reference_installation": reference_installation,
+        "installation_attendance_rate": round(attendance_rate, 3),
+    }
 
 
 def get_activity(database: DataBase, activity_id: int) -> dict[str, object] | None:
@@ -264,6 +409,46 @@ def set_activity_occupancy(
         occupied_places,
         activity_id,
     )
+
+
+def get_available_installations(
+    database: DataBase,
+    category: ActivityCategory | str,
+    weekdays: Iterable[Weekday | str],
+    start_time: str,
+    end_time: str,
+) -> list[Installation]:
+    parsed_category = _parse_enum(ActivityCategory, category, "categoría")
+    parsed_weekdays = _parse_weekdays(weekdays)
+    validate_times(start_time, end_time)
+    conflicts = database.executeQuery(
+        f"""
+        SELECT DISTINCT activity.installation_id
+        FROM activity
+        JOIN activity_day
+            ON activity_day.activity_id = activity.id
+        JOIN category_installation
+            ON category_installation.installation_id = activity.installation_id
+        WHERE category_installation.category = ?
+          AND activity.start_time < ?
+          AND activity.end_time > ?
+          AND activity_day.weekday IN (
+              {", ".join("?" for _ in parsed_weekdays)}
+          )
+        """,
+        parsed_category.value,
+        end_time,
+        start_time,
+        *(weekday.value for weekday in parsed_weekdays),
+    )
+    conflicting_ids = {
+        int(row["installation_id"]) for row in conflicts
+    }
+    return [
+        installation
+        for installation in get_installations(database, parsed_category)
+        if installation["id"] not in conflicting_ids
+    ]
 
 
 def list_installation_conflicts(database: DataBase) -> list[dict[str, object]]:
