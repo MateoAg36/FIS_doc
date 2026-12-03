@@ -182,3 +182,13 @@ CREATE TABLE IF NOT EXISTS attendance_record (
         ON DELETE CASCADE,
     FOREIGN KEY (registration_id) REFERENCES inscripcion (id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS recibo (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inscripcion_id INTEGER NOT NULL UNIQUE,
+    importe_centimos INTEGER NOT NULL CHECK (importe_centimos >= 0),
+    estado TEXT NOT NULL DEFAULT 'pendiente'
+        CHECK (estado IN ('cobrado', 'devuelto', 'pendiente')),
+    fecha_emision TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (inscripcion_id) REFERENCES inscripcion (id) ON DELETE CASCADE
+);

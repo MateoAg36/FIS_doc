@@ -175,7 +175,9 @@ def inscribir_socio(
     id_actividad: int,
     db_path: DatabasePath = DB_PATH,
     today: date | None = None,
+    importe_centimos: int | None = None,
 ) -> dict[str, object]:
+    importe_centimos = _validar_importe_centimos(importe_centimos)
     connection = conectar(db_path)
     try:
         connection.execute("BEGIN IMMEDIATE")
@@ -193,6 +195,7 @@ def inscribir_socio(
             socio["apellidos"],
             True,
             today or date.today(),
+            importe_centimos,
         )
     except (ValueError, sqlite3.Error):
         connection.rollback()
@@ -208,12 +211,14 @@ def inscribir_no_socio(
     id_actividad: int,
     db_path: DatabasePath = DB_PATH,
     today: date | None = None,
+    importe_centimos: int | None = None,
 ) -> dict[str, object]:
     normalized_dni = dni.strip()
     normalized_name = nombre.strip()
     normalized_surname = apellidos.strip()
     if not normalized_dni or not normalized_name or not normalized_surname:
         raise ValueError("DNI, nombre y apellidos son obligatorios.")
+    importe_centimos = _validar_importe_centimos(importe_centimos)
 
     connection = conectar(db_path)
     try:
@@ -234,12 +239,21 @@ def inscribir_no_socio(
             normalized_surname,
             False,
             today or date.today(),
+            importe_centimos,
         )
     except (ValueError, sqlite3.Error):
         connection.rollback()
         raise
     finally:
         connection.close()
+
+
+def _validar_importe_centimos(importe_centimos: int | None) -> int:
+    if importe_centimos is None:
+        raise ValueError("El importe del recibo es obligatorio.")
+    if type(importe_centimos) is not int or importe_centimos < 0:
+        raise ValueError("El importe debe expresarse en céntimos y no ser negativo.")
+    return importe_centimos
 
 
 def _crear_inscripcion(
@@ -250,6 +264,7 @@ def _crear_inscripcion(
     apellidos: str,
     es_socio: bool,
     today: date,
+    importe_centimos: int,
 ) -> dict[str, object]:
     activity = connection.execute(
         """
@@ -283,7 +298,7 @@ def _crear_inscripcion(
     if activity["occupied_places"] < activity["available_places"]:
         state = "confirmado"
 
-    connection.execute(
+    cursor = connection.execute(
         """
         INSERT INTO inscripcion (
             activity_id, nombre, apellidos, dni, estado, es_socio
@@ -291,6 +306,15 @@ def _crear_inscripcion(
         """,
         (activity_id, nombre, apellidos, dni, state, int(es_socio)),
     )
+    inscripcion_id = cursor.lastrowid
+    connection.execute(
+        """
+        INSERT INTO recibo (inscripcion_id, importe_centimos)
+        VALUES (?, ?)
+        """,
+        (inscripcion_id, importe_centimos),
+    )
+    posicion_lista_espera: int | None = None
     if state == "confirmado":
         result = connection.execute(
             """
@@ -304,6 +328,21 @@ def _crear_inscripcion(
             raise sqlite3.DatabaseError(
                 "No se pudo actualizar la ocupación de la actividad."
             )
+    else:
+        waiting_list = connection.execute(
+            """
+            SELECT id
+            FROM inscripcion
+            WHERE activity_id = ? AND estado = 'lista de espera'
+            ORDER BY es_socio DESC, fecha_inscripcion ASC, id ASC
+            """,
+            (activity_id,),
+        ).fetchall()
+        posicion_lista_espera = next(
+            index
+            for index, row in enumerate(waiting_list, start=1)
+            if row["id"] == inscripcion_id
+        )
 
     weekdays = connection.execute(
         """
@@ -332,6 +371,8 @@ def _crear_inscripcion(
             f"{activity['start_time']}-{activity['end_time']}"
         ),
         "estado": state,
+        "importe_centimos": importe_centimos,
+        "posicion_lista_espera": posicion_lista_espera,
     }
 
 
