@@ -3,6 +3,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from src.config import DATABASE
+from src.util.pretty_tables import print_table
 from .actividades_modelo import (
     cancelar_inscripcion,
     get_actividades_disponibles,
@@ -34,14 +35,20 @@ def iniciar_inscripcion(db_path: str | Path = DATABASE) -> None:
             name = input("Introduce el nombre: ").strip()
             surname = input("Introduce los apellidos: ").strip()
 
-        print("\nActividades disponibles:")
-        for activity in activities:
-            print(
-                f"[{activity['id']}] {activity['nombre']} "
-                f"({activity['modalidad']} - {activity['nivel']}) | "
-                f"{activity['periodicidad']} | Plazas libres: "
-                f"{activity['plazas_libres']}"
-            )
+        print_table(
+            "ACTIVIDADES DISPONIBLES",
+            ["ID", "Actividad", "Nivel", "Horario", "Plazas libres"],
+            [
+                [
+                    activity["id"],
+                    activity["nombre"],
+                    activity["nivel"],
+                    activity["periodicidad"],
+                    activity["plazas_libres"],
+                ]
+                for activity in activities
+            ],
+        )
 
         selection = input("\nIntroduce el ID de la actividad: ").strip()
         try:
@@ -66,18 +73,31 @@ def iniciar_inscripcion(db_path: str | Path = DATABASE) -> None:
                 db_path,
                 importe_centimos=importe_centimos,
             )
-        print("\n--- JUSTIFICANTE DE INSCRIPCIÓN ---")
-        print(f"Persona: {receipt['nombre']}")
-        print(f"Actividad: {receipt['actividad']} ({receipt['nivel']})")
-        print(f"Horario: {receipt['periodicidad']}")
-        print(f"ESTADO: {receipt['estado'].upper()}")
-        print(f"Importe: {_format_amount(importe_centimos)}")
-        print("Estado del recibo: PENDIENTE")
+        print_table(
+            "JUSTIFICANTE DE INSCRIPCIÓN",
+            [
+                "Persona",
+                "Actividad",
+                "Nivel",
+                "Horario",
+                "Estado",
+                "Importe",
+                "Estado del recibo",
+            ],
+            [[
+                receipt["nombre"],
+                receipt["actividad"],
+                receipt["nivel"],
+                receipt["periodicidad"],
+                receipt["estado"].upper(),
+                _format_amount(importe_centimos),
+                "PENDIENTE",
+            ]],
+        )
         if receipt.get("posicion_lista_espera") is not None:
             print(
                 f"Posición en lista de espera: {receipt['posicion_lista_espera']}"
             )
-        print("-----------------------------------")
     except ValueError as error:
         print(f"\nERROR: {error}")
     except sqlite3.Error as error:
@@ -116,13 +136,19 @@ def iniciar_cancelacion(db_path: str | Path = DATABASE) -> None:
             )
             return
 
-        print("\nInscripciones que puedes cancelar:")
-        for activity in activities:
-            print(
-                f"[{activity['id']}] {activity['nombre']} | "
-                f"Estado: {activity['estado']} | "
-                f"Fecha límite: {activity['fecha_limite_cancelacion']}"
-            )
+        print_table(
+            "INSCRIPCIONES QUE PUEDES CANCELAR",
+            ["ID", "Actividad", "Estado", "Fecha límite"],
+            [
+                [
+                    activity["id"],
+                    activity["nombre"],
+                    activity["estado"],
+                    activity["fecha_limite_cancelacion"],
+                ]
+                for activity in activities
+            ],
+        )
 
         selection = input(
             "\nIntroduce el ID de la actividad a cancelar (o 'salir'): "

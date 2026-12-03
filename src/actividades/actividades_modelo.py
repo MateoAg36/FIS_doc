@@ -306,12 +306,13 @@ def _crear_inscripcion(
         """,
         (activity_id, nombre, apellidos, dni, state, int(es_socio)),
     )
+    inscripcion_id = cursor.lastrowid
     connection.execute(
         """
         INSERT INTO recibo (inscripcion_id, importe_centimos)
         VALUES (?, ?)
         """,
-        (cursor.lastrowid, importe_centimos),
+        (inscripcion_id, importe_centimos),
     )
     posicion_lista_espera: int | None = None
     if state == "confirmado":
