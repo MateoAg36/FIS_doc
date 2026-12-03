@@ -2,9 +2,8 @@ import re
 from datetime import date
 from typing import TypedDict
 
-from tabulate import tabulate
-
 from src.util.database import DataBase
+from src.util.pretty_tables import print_table
 
 
 class ActivityDemand(TypedDict):
@@ -195,13 +194,4 @@ def _print_activity_ranking(
         ]
         for activity in activities
     ]
-    formatted_table = tabulate(
-        rows,
-        headers=headers,
-        tablefmt="grid",
-        colalign=("left",) * len(headers),
-        headersglobalalign="left",
-    )
-    table_width = len(formatted_table.splitlines()[0])
-    print(f"\n{title.center(table_width, '=')}")
-    print(formatted_table)
+    print_table(title, headers, rows)

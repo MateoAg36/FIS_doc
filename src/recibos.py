@@ -1,4 +1,5 @@
 from src.util.database import DataBase
+from src.util.pretty_tables import print_table
 
 
 RECEIPT_STATES = ("cobrado", "devuelto", "pendiente")
@@ -76,31 +77,45 @@ def consultar_recibos(database: DataBase) -> None:
     report = get_receipt_report(database, selections[selection])
     receipts = report["recibos"]
     if receipts:
-        print("\nID | Usuario | Actividad | Importe | Estado")
-        for receipt in receipts:
-            print(
-                f"{receipt['id']} | {receipt['usuario']} | "
-                f"{receipt['actividad']} | "
-                f"{_format_amount(receipt['importe_centimos'])} | "
-                f"{receipt['estado']}"
-            )
+        print_table(
+            "RECIBOS",
+            ["ID", "Usuario", "Actividad", "Importe", "Estado"],
+            [
+                [
+                    receipt["id"],
+                    receipt["usuario"],
+                    receipt["actividad"],
+                    _format_amount(receipt["importe_centimos"]),
+                    receipt["estado"],
+                ]
+                for receipt in receipts
+            ],
+        )
     else:
         print("\nNo hay recibos para el filtro seleccionado.")
 
     summary = report["resumen"]
-    print("\nRESUMEN GLOBAL")
-    print(f"Recibos totales: {summary['cantidad']}")
-    print(
-        f"Cobrados: {summary['cantidad_cobrados']} | "
-        f"Importe: {_format_amount(summary['total_ingresos_reales_centimos'])}"
-    )
-    print(
-        f"Devueltos: {summary['cantidad_devueltos']} | "
-        f"Importe: {_format_amount(summary['total_devuelto_centimos'])}"
-    )
-    print(
-        f"Pendientes: {summary['cantidad_pendientes']} | "
-        f"Importe: {_format_amount(summary['total_pendiente_centimos'])}"
+    print_table(
+        "RESUMEN GLOBAL",
+        ["Concepto", "Cantidad", "Importe"],
+        [
+            ["Recibos totales", summary["cantidad"], "-"],
+            [
+                "Cobrados",
+                summary["cantidad_cobrados"],
+                _format_amount(summary["total_ingresos_reales_centimos"]),
+            ],
+            [
+                "Devueltos",
+                summary["cantidad_devueltos"],
+                _format_amount(summary["total_devuelto_centimos"]),
+            ],
+            [
+                "Pendientes",
+                summary["cantidad_pendientes"],
+                _format_amount(summary["total_pendiente_centimos"]),
+            ],
+        ],
     )
 
 
