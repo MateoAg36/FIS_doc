@@ -167,8 +167,10 @@ CREATE TABLE IF NOT EXISTS attendance_session (
     activity_id INTEGER NOT NULL,
     session_date TEXT NOT NULL,
     planned_count INTEGER NOT NULL CHECK (planned_count >= 0),
+    installation_id INTEGER,
     PRIMARY KEY (activity_id, session_date),
-    FOREIGN KEY (activity_id) REFERENCES activity (id) ON DELETE CASCADE
+    FOREIGN KEY (activity_id) REFERENCES activity (id) ON DELETE CASCADE,
+    FOREIGN KEY (installation_id) REFERENCES installation (id)
 );
 
 CREATE TABLE IF NOT EXISTS attendance_record (

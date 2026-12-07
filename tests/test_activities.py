@@ -11,6 +11,8 @@ from src.activities import (
     Weekday,
     add_activity,
     assign_activity_to_installation,
+    estimate_historical_activity_capacity,
+    get_available_installations,
     get_installations,
     get_activity,
     list_installation_conflicts,
@@ -22,6 +24,7 @@ from src.activities import (
 from main import (
     _assign_installation_from_input,
     _choose_weekdays,
+    create_activity_from_input,
     display_existing_conflicts,
     main,
     run_menu,
@@ -63,6 +66,51 @@ class ActivityFunctionsTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def _record_historical_session(
+        self,
+        activity_id: int,
+        session_date: date,
+        planned_count: int,
+        attended_count: int,
+    ) -> None:
+        installation_id = self.database.executeQuery(
+            "SELECT installation_id FROM activity WHERE id = ?",
+            activity_id,
+        )[0]["installation_id"]
+        self.database.executeUpdateQuery(
+            """
+            INSERT INTO attendance_session (
+                activity_id, session_date, planned_count, installation_id
+            ) VALUES (?, ?, ?, ?)
+            """,
+            activity_id,
+            session_date.isoformat(),
+            planned_count,
+            installation_id,
+        )
+        for index in range(attended_count):
+            registration_id = self.database.executeUpdateQuery(
+                """
+                INSERT INTO inscripcion (
+                    activity_id, nombre, apellidos, dni, estado, es_socio
+                ) VALUES (?, ?, ?, ?, 'confirmado', 1)
+                """,
+                activity_id,
+                "Asistente",
+                "Histórico",
+                f"HIST-{activity_id}-{session_date}-{index}",
+            )
+            self.database.executeUpdateQuery(
+                """
+                INSERT INTO attendance_record (
+                    activity_id, session_date, registration_id, attended
+                ) VALUES (?, ?, ?, 1)
+                """,
+                activity_id,
+                session_date.isoformat(),
+                registration_id,
+            )
+
     def _open_member_registration_period(self, activity_id):
         today = date.today()
         self.database.executeUpdateQuery(
@@ -96,6 +144,152 @@ class ActivityFunctionsTests(unittest.TestCase):
             ["Lunes", "Miércoles", "Viernes"],
         )
         self.assertEqual(get_activity(self.database, activity["id"]), activity)
+
+    def test_historical_capacity_uses_matching_activity_and_best_fit_installation(self):
+        installations = get_installations(self.database, "Pilates")
+        reference_installation = installations[0]
+        other_installation = installations[1]
+        today = date(2026, 12, 3)
+        history_date = today - timedelta(days=30)
+        pilates = add_activity(
+            self.database,
+            "Pilates",
+            "Medio",
+            ["Lunes"],
+            "10:00",
+            "11:00",
+            10,
+            reference_installation["id"],
+        )
+        other_pilates = add_activity(
+            self.database,
+            "Pilates",
+            "Iniciación",
+            ["Martes"],
+            "10:00",
+            "11:00",
+            20,
+            other_installation["id"],
+        )
+        self._record_historical_session(pilates["id"], history_date, 7, 4)
+        self._record_historical_session(other_pilates["id"], history_date, 18, 15)
+
+        estimate = estimate_historical_activity_capacity(
+            self.database,
+            "Pilates",
+            "Medio",
+            today=today,
+        )
+
+        self.assertIsNotNone(estimate)
+        self.assertEqual(estimate["average_attendance"], 4.0)
+        self.assertEqual(estimate["installation_attendance_rate"], 0.4)
+        self.assertEqual(estimate["recommended_places"], 10)
+        self.assertEqual(
+            estimate["reference_installation"],
+            reference_installation["name"],
+        )
+
+    def test_activity_creation_uses_historical_capacity_instead_of_manual_input(self):
+        today = date.today()
+        installation = get_installations(self.database, "Pilates")[0]
+        history_activity = add_activity(
+            self.database,
+            "Pilates",
+            "Medio",
+            ["Lunes"],
+            "08:00",
+            "09:00",
+            10,
+            installation["id"],
+        )
+        self._record_historical_session(
+            history_activity["id"],
+            today - timedelta(days=30),
+            7,
+            4,
+        )
+        start_date = (today + timedelta(days=90)).isoformat()
+
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "2", "2", "1", "0", start_date, "10:00", "11:00", "a", "s",
+            ],
+        ):
+            with patch("builtins.print") as print_mock:
+                created = create_activity_from_input(self.database)
+
+        self.assertEqual(created["available_places"], 10)
+        self.assertEqual(created["installation"], installation["name"])
+        printed_text = "\n".join(
+            str(argument)
+            for call in print_mock.call_args_list
+            for argument in call.args
+        )
+        self.assertIn("Plazas estimadas: 10", printed_text)
+        self.assertIn(installation["name"], printed_text)
+
+    def test_activity_creation_keeps_manual_capacity_without_history(self):
+        start_date = (date.today() + timedelta(days=90)).isoformat()
+
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "2", "2", "1", "0", start_date, "10:00", "11:00",
+                str(self.pilates_installation_id), "12", "s",
+            ],
+        ):
+            with patch("builtins.print") as print_mock:
+                created = create_activity_from_input(self.database)
+
+        self.assertEqual(created["available_places"], 12)
+        printed_text = "\n".join(
+            str(argument)
+            for call in print_mock.call_args_list
+            for argument in call.args
+        )
+        self.assertIn("No hay suficiente asistencia histórica", printed_text)
+
+    def test_available_installations_exclude_schedule_conflicts(self):
+        occupied = add_activity(
+            self.database,
+            "Pilates",
+            "Medio",
+            ["Lunes"],
+            "10:00",
+            "11:00",
+            10,
+            self.pilates_installation_id,
+        )
+
+        available = get_available_installations(
+            self.database,
+            "Pilates",
+            ["Lunes"],
+            "10:00",
+            "11:00",
+        )
+
+        self.assertNotIn(
+            self.pilates_installation_id,
+            {installation["id"] for installation in available},
+        )
+        self.assertTrue(available)
+        self.assertEqual(
+            get_activity(self.database, occupied["id"])["installation"],
+            "Gimnasio",
+        )
+
+    def test_historical_capacity_returns_none_without_relevant_history(self):
+        estimate = estimate_historical_activity_capacity(
+            self.database,
+            "Pilates",
+            "Medio",
+            today=date(2026, 12, 3),
+        )
+
+        self.assertIsNone(estimate)
 
     def test_same_category_level_and_periodicity_can_be_added_twice(self):
         details = (
@@ -1272,6 +1466,7 @@ class ActivityFunctionsTests(unittest.TestCase):
             _minimum_activity_start_date(date.today()).isoformat(),
             "10:00",
             "11:00",
+            str(self.pilates_installation_id),
             "12",
             "s",  # save activity
             "0",  # exit
@@ -1283,7 +1478,7 @@ class ActivityFunctionsTests(unittest.TestCase):
         activity = get_activity(self.database, 1)
         self.assertEqual(activity["category"], "Pilates")
         self.assertEqual(activity["weekdays"], ["Lunes", "Miércoles", "Viernes"])
-        self.assertIsNone(activity["installation"])
+        self.assertEqual(activity["installation"], "Gimnasio")
         printed_text = "\n".join(
             " ".join(str(argument) for argument in call.args)
             for call in print_mock.call_args_list
@@ -1300,6 +1495,7 @@ class ActivityFunctionsTests(unittest.TestCase):
             _minimum_activity_start_date(date.today()).isoformat(),
             "10:00",
             "11:00",
+            str(self.pilates_installation_id),
             "12",
             "n",
             "0",

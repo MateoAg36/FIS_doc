@@ -40,10 +40,15 @@ Los datos de ejemplo generan ocupación completa en la actividad 1 y entre el
 50 % y el 90 % en las restantes; se insertan primero las inscripciones de socios
 y hay el doble de perfiles e inscripciones de no socios.
 
-Para gestionar actividades, primero se crea la actividad indicando categoría,
-nivel, días, horario y plazas. La asignación de una instalación se realiza
-después desde la opción correspondiente del menú; solo se ofrecen instalaciones
-compatibles con la categoría de la actividad.
+Para gestionar actividades, se indica categoría, nivel, días, horario y una
+instalación compatible que no tenga solapamientos en esos días y horas. También
+se puede elegir automáticamente el espacio que mejor se ajuste al histórico; en
+ambos casos queda asignado al guardar. Si hay pases de lista del último año para
+esa categoría y nivel, las plazas se estiman con la asistencia media histórica y
+la tasa de asistencia del espacio compatible cuyo aforo medio mejor se ajusta a
+la estimación. Si falta histórico suficiente para calcular las plazas o elegir
+automáticamente el espacio, se solicita la instalación o el número de plazas
+manualmente. La opción 3 permite reasignar una actividad posteriormente.
 
 Una instalación no puede tener dos actividades simultáneas el mismo día. Los
 horarios contiguos (por ejemplo, 18:00-19:00 y 19:00-20:00) sí están permitidos.
@@ -58,12 +63,15 @@ una inscripción (opción 7). La opción 11 muestra la ocupación semanal de un
 espacio para la franja seleccionada (mañana, mediodía o tarde), con una cuadrícula
 de actividades y disponibilidad, porcentajes por hora y día, y los picos de
 ocupación. El registro de asistencia (opción 10) se guarda por sesión y permite
-corregir un pase de lista. La opción 12 compara plazas planificadas y asistencia
-real por semana y espacio; permite revisar semanas anteriores y ver una gráfica
-de evolución por actividad. La semana actual es la predeterminada y se puede
-retroceder con la opción `A`. La asistencia real solo se conserva desde que se
-empieza a guardar cada pase de lista; los registros anteriores no se pueden
-reconstruir automáticamente. Los plazos se guardan en la oferta y se replican
+corregir un pase de lista. La opción 12 permite buscar un espacio por nombre,
+comparar la ocupación planificada con la asistencia real de la semana, consultar
+la eficiencia y los resúmenes de asistencia por actividad y día, y ver la gráfica
+de evolución de una actividad. También permite revisar semanas anteriores. La
+semana actual es la predeterminada y se puede retroceder con la opción `A`. La
+asistencia real y la planificación por sesión se conservan al guardar cada pase
+de lista; para sesiones pasadas sin registro, la planificación se muestra como
+no disponible en lugar de usar las inscripciones actuales. Los plazos se guardan
+en la oferta y se replican
 en las actividades para compatibilidad con los datos anteriores; cada cierre debe
 ser anterior al inicio de todas las actividades. El gestor puede programar
 fechas, abrir ahora o cerrar ahora
@@ -84,7 +92,8 @@ ESTADO DE LAS HISTORIAS DE USUARIO
 
 - Como gestor de actividades quiero añadir una nueva actividad a la oferta actual
   para que se pueda inscribir posteriormente a los usuarios. Implementado desde el
-  menú de alta de actividades.
+  menú de alta, con selección de espacio compatible y plazas estimadas según el
+  histórico del último año; si no hay datos suficientes se solicitan manualmente.
 - Como usuario quiero registrarme como socio en el programa para tener prioridad en
   las actividades. Implementado con el alta de socios y comprobación de DNI y
   número de socio únicos.
@@ -109,7 +118,8 @@ ESTADO DE LAS HISTORIAS DE USUARIO
   generar información. Se guarda la asistencia de cada sesión en la base de datos.
 - Como gestor de actividades quiero comparar la ocupación planificada con la real
   para detectar desajustes en el uso de las instalaciones. Implementado con
-  comparación semanal y gráfica de evolución por actividad.
+  búsqueda del espacio por nombre, comparación semanal, eficiencia y resúmenes de
+  asistencia por actividad y día, y gráfica de evolución por actividad.
 
 La funcionalidad de registro de personas queda cubierta para ambos perfiles del
 sistema. En ambos registros se solicita el género como `m`, `f` o `n`; el formulario

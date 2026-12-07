@@ -10,6 +10,8 @@ from src.activities import (
     Weekday,
     add_activity,
     assign_activity_to_installation,
+    estimate_historical_activity_capacity,
+    get_available_installations,
     get_installations,
     list_installation_conflicts,
     list_activities,
@@ -22,7 +24,10 @@ from src.actividades.actividades_modelo import migrate_cancellation_status
 from src.control_plazas import control_plazas
 from src.config import CONSTRAINTS, DATA, DATABASE, SCHEMA
 from src.actividades.actividades_vista import iniciar_cancelacion, iniciar_inscripcion
-from src.asistencia import iniciar_registro_asistencia
+from src.asistencia import (
+    iniciar_registro_asistencia,
+    migrate_attendance_installation,
+)
 from src.ocupacion_instalaciones import iniciar_consulta_ocupacion
 from src.comparacion_ocupacion import iniciar_consulta_ocupacion_real
 from src.recibos import consultar_recibos
@@ -52,6 +57,7 @@ def main() -> None:
         migrar_genero(database)
         migrate_registration_dates(database)
         migrate_activity_installation(database)
+        migrate_attendance_installation(database)
         migrate_cancellation_status(database)
         database.executeScript(CONSTRAINTS)
         if not database_exists:
@@ -321,15 +327,89 @@ def create_activity_from_input(database: DataBase) -> dict[str, object] | None:
         except ValueError as error:
             print(error)
 
+    installations = get_available_installations(
+        database, category, weekdays, start_time, end_time
+    )
+    if not installations:
+        raise ValueError(
+            "No hay instalaciones compatibles y disponibles para ese horario."
+        )
+    print_table(
+        "INSTALACIONES COMPATIBLES Y DISPONIBLES",
+        ["ID", "Instalación"],
+        [[installation["id"], installation["name"]] for installation in installations],
+    )
+    installation_ids = {
+        int(installation["id"]) for installation in installations
+    }
+    installation_names = {
+        int(installation["id"]): str(installation["name"])
+        for installation in installations
+    }
+    capacity_estimate = None
     while True:
-        places = input("Número de plazas: ").strip()
-        try:
-            available_places = int(places)
-            if available_places <= 0:
-                raise ValueError
+        selection = input(
+            "ID de instalación, A para elegir automáticamente o Q para cancelar: "
+        ).strip().lower()
+        if selection == "q":
+            print("Creación cancelada.")
+            return None
+        if selection == "a":
+            capacity_estimate = estimate_historical_activity_capacity(
+                database,
+                category,
+                level,
+                installation_ids=installation_ids,
+            )
+            if capacity_estimate is None:
+                print(
+                    "No hay histórico suficiente para elegir automáticamente; "
+                    "selecciona una instalación."
+                )
+                continue
+            installation_id = capacity_estimate["installation_id"]
             break
+        try:
+            installation_id = int(selection)
         except ValueError:
-            print("El número de plazas debe ser un entero mayor que cero.")
+            print("Selecciona un ID de la lista, A o Q.")
+            continue
+        if installation_id in installation_ids:
+            break
+        print("Selecciona un ID de instalación de la lista.")
+
+    if capacity_estimate is None:
+        capacity_estimate = estimate_historical_activity_capacity(
+            database,
+            category,
+            level,
+            installation_ids={installation_id},
+        )
+
+    if capacity_estimate is None:
+        print(
+            "No hay suficiente asistencia histórica compatible; "
+            "introduce el número de plazas manualmente."
+        )
+        while True:
+            places = input("Número de plazas: ").strip()
+            try:
+                available_places = int(places)
+                if available_places <= 0:
+                    raise ValueError
+                break
+            except ValueError:
+                print("El número de plazas debe ser un entero mayor que cero.")
+    else:
+        available_places = capacity_estimate["recommended_places"]
+        print(
+            f"Plazas estimadas: {available_places}. Promedio de asistencia "
+            f"histórica: {capacity_estimate['average_attendance']:.1f}; "
+            f"espacio de referencia: "
+            f"{capacity_estimate['reference_installation']} "
+            f"(ocupación histórica "
+            f"{capacity_estimate['installation_attendance_rate']:.1%})."
+        )
 
     print_table(
         "RESUMEN DE LA ACTIVIDAD",
@@ -342,7 +422,7 @@ def create_activity_from_input(database: DataBase) -> dict[str, object] | None:
             start_date,
             f"{start_time} - {end_time}",
             available_places,
-            "Sin asignar",
+            installation_names[installation_id],
         ]],
     )
     answer = input("¿Guardar la actividad? (s/n): ").strip().lower()
@@ -358,6 +438,7 @@ def create_activity_from_input(database: DataBase) -> dict[str, object] | None:
         start_time,
         end_time,
         available_places,
+        installation_id=installation_id,
         start_date=start_date,
     )
 

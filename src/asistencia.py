@@ -5,6 +5,34 @@ from src.util.database import DataBase
 from src.util.pretty_tables import print_table
 
 
+def migrate_attendance_installation(database: DataBase) -> None:
+    columns = database.executeQuery("PRAGMA table_info(attendance_session)")
+    if any(column["name"] == "installation_id" for column in columns):
+        return
+
+    database.executeTransactionQueries([
+        (
+            """
+            ALTER TABLE attendance_session
+            ADD COLUMN installation_id INTEGER REFERENCES installation (id)
+            """,
+            (),
+        ),
+        (
+            """
+            UPDATE attendance_session
+            SET installation_id = (
+                SELECT activity.installation_id
+                FROM activity
+                WHERE activity.id = attendance_session.activity_id
+            )
+            WHERE installation_id IS NULL
+            """,
+            (),
+        ),
+    ])
+
+
 _WEEKDAYS = (
     "Lunes",
     "Martes",
@@ -200,7 +228,7 @@ def save_attendance_session(
         raise ValueError("No se puede registrar asistencia para una fecha futura.")
 
     activity = database.executeQuery(
-        "SELECT start_date FROM activity WHERE id = ?",
+        "SELECT start_date, installation_id FROM activity WHERE id = ?",
         activity_id,
     )
     if not activity:
@@ -274,12 +302,18 @@ def save_attendance_session(
     queries = [
         (
             """
-            INSERT INTO attendance_session (activity_id, session_date, planned_count)
-            VALUES (?, ?, ?)
+            INSERT INTO attendance_session (
+                activity_id, session_date, planned_count, installation_id
+            ) VALUES (?, ?, ?, ?)
             ON CONFLICT (activity_id, session_date)
             DO UPDATE SET planned_count = excluded.planned_count
             """,
-            (activity_id, session_date_text, planned_count),
+            (
+                activity_id,
+                session_date_text,
+                planned_count,
+                activity[0]["installation_id"],
+            ),
         ),
         (
             """
